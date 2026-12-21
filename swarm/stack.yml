@@ -1,0 +1,196 @@
+# Stack Swarm de la plateforme : docker stack deploy -c swarm/stack.yml fraud
+
+x-logging: &logging
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  postgres:
+    image: postgres:16.6-alpine
+    environment:
+      POSTGRES_DB: mlflow
+      POSTGRES_USER: mlflow
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - source: fraud_postgres_password
+        target: postgres_password
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [mlops]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mlflow -d mlflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    deploy:
+      replicas: 1
+      placement:
+        constraints: [node.labels.storage == true]
+      resources:
+        limits: { cpus: "1.0", memory: 512M }
+        reservations: { memory: 128M }
+      restart_policy: { condition: any, delay: 5s }
+      update_config: { order: stop-first }
+    <<: *logging
+
+  minio:
+    image: bitnamilegacy/minio:2025.7.23-debian-12-r3
+    environment:
+      MINIO_ROOT_USER_FILE: /run/secrets/minio_root_user
+      MINIO_ROOT_PASSWORD_FILE: /run/secrets/minio_root_password
+      MINIO_DEFAULT_BUCKETS: mlflow
+    secrets:
+      - source: fraud_minio_root_user
+        target: minio_root_user
+      - source: fraud_minio_root_password
+        target: minio_root_password
+    volumes:
+      - miniodata:/bitnami/minio/data
+    networks: [mlops]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    deploy:
+      replicas: 1
+      placement:
+        constraints: [node.labels.storage == true]
+      resources:
+        limits: { cpus: "1.0", memory: 512M }
+        reservations: { memory: 128M }
+      restart_policy: { condition: any, delay: 5s }
+      update_config: { order: stop-first }
+    <<: *logging
+
+  mlflow:
+    image: ${REGISTRY:-localhost:5001}/fraud-sms-mlflow:${MLFLOW_IMAGE_TAG:-3.18.2-1}
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: mlflow
+      POSTGRES_USER: mlflow
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      AWS_ACCESS_KEY_ID_FILE: /run/secrets/minio_root_user
+      AWS_SECRET_ACCESS_KEY_FILE: /run/secrets/minio_root_password
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+    secrets:
+      - source: fraud_postgres_password
+        target: postgres_password
+      - source: fraud_minio_root_user
+        target: minio_root_user
+      - source: fraud_minio_root_password
+        target: minio_root_password
+    ports:
+      - { target: 5000, published: 5050, protocol: tcp, mode: host }
+    networks: [mlops, serving]
+    deploy:
+      replicas: 1
+      placement:
+        constraints: [node.labels.edge == true]
+      resources:
+        limits: { cpus: "1.0", memory: 1G }
+        reservations: { memory: 256M }
+      restart_policy: { condition: any, delay: 5s }
+      update_config: { order: stop-first }
+    <<: *logging
+
+  trainer:
+    image: ${REGISTRY:-localhost:5001}/fraud-sms-trainer:${APP_TAG:-1.0.0-local}
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MODEL_ALIASES: challenger
+      BOOTSTRAP_CHAMPION: "true"
+    networks: [mlops]
+    deploy:
+      replicas: 1
+      placement:
+        constraints: [node.labels.storage == true]
+      resources:
+        limits: { cpus: "2.0", memory: 1536M }
+        reservations: { memory: 512M }
+      restart_policy: { condition: on-failure, delay: 10s, max_attempts: 5 }
+    <<: *logging
+
+  api:
+    image: ${REGISTRY:-localhost:5001}/fraud-sms-api:${APP_TAG:-1.0.0-local}
+    hostname: "api-{{.Task.Slot}}-{{.Node.Hostname}}"
+    environment:
+      MODEL_NAME: fraud-sms
+      MODEL_ALIAS: champion
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      SPAM_THRESHOLD: "0.5"
+      DEPLOY_TRACK: swarm
+      ENVIRONMENT: swarm
+      ADMIN_TOKEN_FILE: /run/secrets/admin_token
+    secrets:
+      - source: fraud_admin_token
+        target: admin_token
+    networks: [serving]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+    deploy:
+      mode: replicated
+      replicas: 3
+      placement:
+        constraints: [node.role == worker, node.labels.compute == true]
+        preferences:
+          - spread: node.id
+      resources:
+        limits: { cpus: "0.50", memory: 512M }
+        reservations: { cpus: "0.10", memory: 192M }
+      restart_policy: { condition: on-failure, delay: 5s, max_attempts: 5, window: 60s }
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: start-first
+        monitor: 60s
+        failure_action: rollback
+        max_failure_ratio: 0
+      rollback_config:
+        parallelism: 1
+        delay: 5s
+        order: start-first
+    <<: *logging
+
+  gateway:
+    image: nginxinc/nginx-unprivileged:1.27.3-alpine
+    configs:
+      - source: gateway_conf
+        target: /etc/nginx/conf.d/default.conf
+    ports:
+      - { target: 8080, published: 8000, protocol: tcp, mode: host }
+    networks: [serving]
+    deploy:
+      replicas: 1
+      placement:
+        constraints: [node.labels.edge == true]
+      resources:
+        limits: { cpus: "0.25", memory: 64M }
+      restart_policy: { condition: any }
+      update_config: { order: stop-first }
+    <<: *logging
+
+networks:
+  mlops:
+    driver: overlay
+  serving:
+    driver: overlay
+
+volumes:
+  pgdata:
+  miniodata:
+
+configs:
+  gateway_conf:
+    file: ./gateway.conf
+
+secrets:
+  fraud_postgres_password: { external: true }
+  fraud_minio_root_user: { external: true }
+  fraud_minio_root_password: { external: true }
+  fraud_admin_token: { external: true }

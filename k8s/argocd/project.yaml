@@ -1,0 +1,18 @@
+# Projet Argo CD : limite ce que les applications du projet ont le droit de déployer, et où.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: fraud-sms
+  namespace: argocd
+spec:
+  description: Plateforme MLOps de détection de SMS frauduleux
+  sourceRepos:
+    - https://github.com/oumuu/fraud-sms-mlops.git
+  destinations:
+    - { server: https://kubernetes.default.svc, namespace: mlops }
+    - { server: https://kubernetes.default.svc, namespace: staging }
+    - { server: https://kubernetes.default.svc, namespace: production }
+    - { server: https://kubernetes.default.svc, namespace: monitoring }
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - { group: "*", kind: "*" }

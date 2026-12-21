@@ -1,0 +1,7 @@
+# Outils de développement et de CI (tests, lint). Les images ont leurs propres requirements.
+-r src/trainer/requirements.txt
+-r src/api/requirements.txt
+pytest==8.3.4
+httpx==0.28.1
+ruff==0.8.4
+pyyaml==6.0.2

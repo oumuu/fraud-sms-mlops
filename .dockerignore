@@ -1,0 +1,17 @@
+# Contexte de build par défaut (chaque Dockerfile de docker/ a en plus sa propre liste,
+.git
+.github
+secrets
+.env
+**/__pycache__
+**/*.pyc
+.venv
+venv
+.pytest_cache
+.ruff_cache
+outputs
+backups
+mlruns
+notebooks/.ipynb_checkpoints
+security/trivy/reports
+docs

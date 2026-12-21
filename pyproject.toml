@@ -1,0 +1,26 @@
+[project]
+name = "fraud-sms-mlops"
+version = "1.0.0"
+description = "Plateforme MLOps de détection de SMS frauduleux (Conteneurisation et orchestration)"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+pythonpath = ["src/trainer", "src/api", "scripts"]
+testpaths = ["tests"]
+markers = [
+    "quality: entraîne le modèle sur les vraies données (plus lent)",
+]
+filterwarnings = ["ignore::DeprecationWarning", "ignore::FutureWarning"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+src = ["src/trainer", "src/api", "scripts", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["B008"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "fraudsms", "conftest", "gitops_set"]
+known-third-party = ["mlflow"]

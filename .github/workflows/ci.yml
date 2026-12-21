@@ -1,0 +1,207 @@
+# Intégration continue + déploiement continu en STAGING.
+name: ci
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+      - "helm/fraud-sms/values-staging.yaml"
+      - "helm/fraud-sms/values-production.yaml"
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+      - "helm/fraud-sms/values-production.yaml"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.12"
+  F1_THRESHOLD: "0.90"
+
+jobs:
+  lint-test:
+    name: Lint et tests unitaires
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Lint (ruff)
+        run: ruff check src tests scripts data
+      - name: Tests unitaires
+        run: pytest -q -m "not quality"
+
+  model-quality:
+    name: Qualité du modèle (F1 spam ≥ seuil)
+    runs-on: ubuntu-24.04
+    needs: lint-test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: src/trainer/requirements.txt
+      - run: pip install -r src/trainer/requirements.txt
+      - name: Données (empreinte SHA-256 vérifiée)
+        run: python data/download_data.py
+      - name: Entraînement et porte qualité
+        env:
+          PYTHONPATH: src/trainer
+          MLFLOW_TRACKING_URI: file:./mlruns
+          REGISTER_MODEL: "false"
+          GIT_SHA: ${{ github.sha }}
+          OUTPUT_DIR: outputs
+        run: python -m fraudsms.train
+      - name: Résumé
+        if: always()
+        run: |
+          python - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import json, pathlib
+          p = pathlib.Path("outputs/metrics.json")
+          if not p.exists():
+              print("Pas de métriques."); raise SystemExit
+          m = json.loads(p.read_text())
+          print(f"### Porte qualité : {m['quality_gate']} (seuil F1 {m['f1_threshold']})\n")
+          print("| Modèle | F1 spam | Précision | Rappel | ROC AUC |\n|---|---|---|---|---|")
+          for name, v in m["candidates"].items():
+              star = " ⭐" if name == m["best"] else ""
+              print(f"| {name}{star} | {v['f1_spam']} | {v['precision_spam']} | {v['recall_spam']} | {v['roc_auc']} |")
+          EOF
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: model-metrics
+          path: outputs/metrics.json
+
+  images:
+    name: Image ${{ matrix.image }}
+    runs-on: ubuntu-24.04
+    needs: [lint-test, model-quality]
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        image: [api, trainer, mlflow]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Données (embarquées dans l'image trainer)
+        if: matrix.image == 'trainer'
+        run: python3 data/download_data.py
+      - name: Tags
+        id: meta
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          SHA=${GITHUB_SHA::7}
+          if [ "${{ matrix.image }}" = "mlflow" ]; then TAG="3.18.2-1"; else TAG="$(cat VERSION)-$SHA"; fi
+          echo "image=ghcr.io/$OWNER/fraud-sms-${{ matrix.image }}" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build (amd64, pour le scan)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/${{ matrix.image }}.Dockerfile
+          build-args: |
+            APP_VERSION=${{ steps.meta.outputs.tag }}
+            GIT_SHA=${{ steps.meta.outputs.sha }}
+          load: true
+          tags: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+      - name: Scan Trivy (bloquant sur CRITICAL)
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        with:
+          image-ref: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+      - name: Rapport Trivy HIGH + CRITICAL (non bloquant)
+        if: always()
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        with:
+          image-ref: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+          severity: HIGH,CRITICAL
+          exit-code: "0"
+          format: table
+          output: trivy-${{ matrix.image }}.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trivy-${{ matrix.image }}
+          path: trivy-${{ matrix.image }}.txt
+      - name: Connexion à ghcr.io
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tag déjà publié ? (un tag publié n'est jamais réécrit)
+        id: exists
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          if docker manifest inspect "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }} existe déjà : non republié (tag immuable)"
+          fi
+      - name: Publication multi-architecture (amd64 + arm64 pour les Mac Apple Silicon)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.exists.outputs.exists != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/${{ matrix.image }}.Dockerfile
+          build-args: |
+            APP_VERSION=${{ steps.meta.outputs.tag }}
+            GIT_SHA=${{ steps.meta.outputs.sha }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+            ${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+
+  deploy-staging:
+    name: Déploiement continu en staging (GitOps)
+    runs-on: ubuntu-24.04
+    needs: images
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Mise à jour du tag dans values-staging.yaml
+        run: |
+          TAG="$(cat VERSION)-${GITHUB_SHA::7}"
+          python3 scripts/gitops_set.py helm/fraud-sms/values-staging.yaml \
+            staging.api.tag="$TAG" staging.trainer.tag="$TAG"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add helm/fraud-sms/values-staging.yaml
+          git diff --cached --quiet && { echo "Déjà à jour"; exit 0; }
+          git commit -m "chore(staging): déploie $TAG [skip ci]"
+          git pull --rebase origin main
+          git push origin HEAD:main
+          echo "### Staging -> \`$TAG\` (Argo CD synchronise dans les 3 minutes)" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,2 @@
+# Toute modification de la production doit être validée par le référent « Kubernetes et déploiement ».
+/helm/fraud-sms/values-production.yaml  @oumuu

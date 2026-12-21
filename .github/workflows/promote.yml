@@ -1,0 +1,84 @@
+# Promotion en PRODUCTION par pull request (déclenchement manuel depuis l'onglet Actions).
+name: promote
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Étape"
+        required: true
+        type: choice
+        options: [init, canary-10, canary-50, promote, abort]
+      tag:
+        description: "Tag à mettre en canary (vide = tag actuel de staging)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  open-pr:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Modifier values-production.yaml
+        id: change
+        env:
+          ACTION: ${{ inputs.action }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          P=helm/fraud-sms/values-production.yaml
+          S=helm/fraud-sms/values-staging.yaml
+          get() { python3 scripts/gitops_set.py "$1" --get "$2"; }
+          [[ -z "$INPUT_TAG" || "$INPUT_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{7}$ ]] \
+            || { echo "Tag invalide : $INPUT_TAG (attendu : 1.2.3-abc1234)"; exit 1; }
+          case "$ACTION" in
+            init)
+              TAG=${INPUT_TAG:-$(get $S staging.api.tag)}
+              python3 scripts/gitops_set.py $P production.stable.tag="$TAG"
+              TITLE="Initialisation de la production avec $TAG" ;;
+            canary-10)
+              TAG=${INPUT_TAG:-$(get $S staging.api.tag)}; SHA=${TAG##*-}
+              python3 scripts/gitops_set.py $P production.canary.enabled=true production.canary.tag="$TAG" \
+                production.canary.alias="git_$SHA" production.canary.weight=10 production.canary.failrate=0
+              TITLE="Canary $TAG à 10 % du trafic" ;;
+            canary-50)
+              python3 scripts/gitops_set.py $P production.canary.weight=50
+              TITLE="Canary $(get $P production.canary.tag) à 50 % du trafic" ;;
+            promote)
+              TAG=$(get $P production.canary.tag); SHA=${TAG##*-}
+              test -n "$TAG" || { echo "Aucun canary en cours"; exit 1; }
+              python3 scripts/gitops_set.py $P production.stable.tag="$TAG" production.promotion.gitsha="$SHA" \
+                production.canary.enabled=false production.canary.weight=10 production.canary.failrate=0
+              TITLE="Promotion de $TAG en production (modèle git_$SHA -> champion)" ;;
+            abort)
+              python3 scripts/gitops_set.py $P production.canary.enabled=false production.canary.failrate=0
+              TITLE="Abandon du canary" ;;
+          esac
+          echo "title=$TITLE" >> "$GITHUB_OUTPUT"
+      - name: Ouvrir la pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTION: ${{ inputs.action }}
+          TITLE: ${{ steps.change.outputs.title }}
+        run: |
+          BRANCH="promote/${ACTION}-${{ github.run_id }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git add helm/fraud-sms/values-production.yaml
+          git commit -m "$TITLE"
+          git push origin "$BRANCH"
+          cat > /tmp/pr-body.md <<'EOF'
+          Modification GitOps de la production, ouverte par le workflow **promote**.
+
+          Avant de fusionner :
+          - [ ] tableau de bord Grafana : taux d'erreur et latence du canary comparables à la version stable
+          - [ ] `make canary-analysis` renvoie **PROMOUVOIR** (pour une promotion)
+
+          À la fusion, Argo CD applique `values-production.yaml`.
+          EOF
+          gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file /tmp/pr-body.md

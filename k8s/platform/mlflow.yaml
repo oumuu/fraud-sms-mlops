@@ -1,0 +1,93 @@
+# Serveur MLflow : tracking + Model Registry. Interface : http://mlflow.127.0.0.1.nip.io (minikube tunnel)
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlflow
+  namespace: mlops
+  labels: { app.kubernetes.io/name: mlflow, app.kubernetes.io/part-of: fraud-sms-platform }
+spec:
+  selector: { app.kubernetes.io/name: mlflow }
+  ports:
+    - { name: http, port: 5000, targetPort: 5000 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mlflow
+  namespace: mlops
+  labels: { app.kubernetes.io/name: mlflow, app.kubernetes.io/part-of: fraud-sms-platform }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: mlflow }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: mlflow, app.kubernetes.io/part-of: fraud-sms-platform }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: mlflow
+          image: ghcr.io/oumuu/fraud-sms-mlflow:3.18.2-1
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: POSTGRES_HOST, value: postgres }
+            - { name: POSTGRES_DB, value: mlflow }
+            - { name: POSTGRES_USER, value: mlflow }
+            - { name: POSTGRES_PASSWORD_FILE, value: /run/secrets/postgres/password }
+            - { name: AWS_ACCESS_KEY_ID_FILE, value: /run/secrets/minio/root-user }
+            - { name: AWS_SECRET_ACCESS_KEY_FILE, value: /run/secrets/minio/root-password }
+            - { name: MLFLOW_S3_ENDPOINT_URL, value: "http://minio:9000" }
+            - { name: MLFLOW_WORKERS, value: "1" }
+          ports:
+            - { name: http, containerPort: 5000 }
+          startupProbe:
+            httpGet: { path: /health, port: 5000 }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /health, port: 5000 }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: 5000 }
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 100m, memory: 384Mi }
+            limits: { cpu: "1", memory: 1Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: postgres-credentials, mountPath: /run/secrets/postgres, readOnly: true }
+            - { name: minio-credentials, mountPath: /run/secrets/minio, readOnly: true }
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: postgres-credentials
+          secret: { secretName: postgres-credentials, items: [{ key: password, path: password }] }
+        - name: minio-credentials
+          secret: { secretName: minio-credentials }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mlflow
+  namespace: mlops
+  labels: { app.kubernetes.io/name: mlflow, app.kubernetes.io/part-of: fraud-sms-platform }
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: mlflow.127.0.0.1.nip.io
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: mlflow, port: { number: 5000 } }

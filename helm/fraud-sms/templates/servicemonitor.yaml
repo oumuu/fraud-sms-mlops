@@ -1,0 +1,18 @@
+{{- if and .Values.metrics.serviceMonitor.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1") }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "fraud-sms.fullname" . }}
+  labels:
+    {{- include "fraud-sms.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "fraud-sms.selectorLabels" . | nindent 6 }}
+      fraud-sms/service: all
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ .Values.metrics.serviceMonitor.interval }}
+      honorLabels: true
+{{- end }}

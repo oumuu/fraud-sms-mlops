@@ -1,0 +1,23 @@
+# Environnement STAGING : mis à jour automatiquement par la CI à chaque commit sur main.
+config:
+  environment: staging
+
+stable:
+  image:
+    tag: "1.0.0-local"   # gitops:staging.api.tag
+  modelAlias: challenger
+
+training:
+  enabled: true
+  image:
+    tag: "1.0.0-local"   # gitops:staging.trainer.tag
+
+autoscaling:
+  minReplicas: 1
+  maxReplicas: 3
+
+pdb:
+  enabled: false
+
+ingress:
+  host: staging.fraud-sms.127.0.0.1.nip.io

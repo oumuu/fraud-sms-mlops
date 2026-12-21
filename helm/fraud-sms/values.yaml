@@ -1,0 +1,116 @@
+# Valeurs par défaut du chart fraud-sms. Chaque environnement les surcharge :
+# Les lignes marquées « # gitops:<clé> » sont modifiées automatiquement par la CI/CD
+
+image:
+  repository: ghcr.io/oumuu/fraud-sms-api
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+model:
+  name: fraud-sms
+
+mlflow:
+  trackingUri: http://mlflow.mlops.svc.cluster.local:5000
+  namespace: mlops
+
+config:
+  environment: dev
+  spamThreshold: "0.5"
+  logLevel: info
+
+stable:
+  image:
+    tag: "1.0.0-local"
+  modelAlias: champion
+  replicas: 2
+  failRate: "0"
+  extraEnv: {}
+
+canary:
+  enabled: false
+  image:
+    tag: ""
+  modelAlias: ""
+  replicas: 1
+  weight: 10
+  failRate: "0"
+  extraEnv: {}
+
+training:
+  enabled: false
+  image:
+    repository: ghcr.io/oumuu/fraud-sms-trainer
+    tag: "1.0.0-local"
+  aliases: challenger
+  f1Threshold: "0.90"
+  bootstrapChampion: true
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { cpu: "1", memory: 1536Mi }
+
+modelPromotion:
+  gitSha: ""
+  toAlias: champion
+
+strategy:
+  maxSurge: 1
+  maxUnavailable: 0
+
+resources:
+  requests: { cpu: 100m, memory: 256Mi }
+  limits: { cpu: 500m, memory: 512Mi }
+
+probes:
+  startup: { path: /health, periodSeconds: 3, failureThreshold: 20 }
+  readiness: { path: /ready, periodSeconds: 5, failureThreshold: 2 }
+  liveness: { path: /health, periodSeconds: 10, failureThreshold: 3 }
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+
+pdb:
+  enabled: true
+  minAvailable: 1
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: true
+  className: nginx
+  host: fraud-sms.127.0.0.1.nip.io
+
+secret:
+  create: false
+  name: fraud-sms-secrets
+  adminToken: ""
+
+serviceAccount:
+  create: true
+  automountToken: false
+
+networkPolicy:
+  enabled: true
+  ingressNamespace: ingress-nginx
+  monitoringNamespace: monitoring
+
+metrics:
+  serviceMonitor:
+    enabled: true
+    interval: 15s
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile: { type: RuntimeDefault }
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: { drop: ["ALL"] }

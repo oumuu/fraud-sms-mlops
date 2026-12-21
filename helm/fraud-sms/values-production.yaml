@@ -1,0 +1,26 @@
+# Environnement PRODUCTION : modifié UNIQUEMENT par pull request (workflow « promote »
+config:
+  environment: production
+
+stable:
+  image:
+    tag: "1.0.0-local"   # gitops:production.stable.tag
+  modelAlias: champion
+
+canary:
+  enabled: false   # gitops:production.canary.enabled
+  image:
+    tag: ""   # gitops:production.canary.tag
+  modelAlias: ""   # gitops:production.canary.alias
+  weight: 10   # gitops:production.canary.weight
+  failRate: "0"   # gitops:production.canary.failrate
+
+modelPromotion:
+  gitSha: ""   # gitops:production.promotion.gitsha
+
+autoscaling:
+  minReplicas: 2
+  maxReplicas: 6
+
+ingress:
+  host: fraud-sms.127.0.0.1.nip.io

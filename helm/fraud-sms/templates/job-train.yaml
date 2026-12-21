@@ -1,0 +1,47 @@
+{{- if .Values.training.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "fraud-sms.fullname" . }}-train
+  labels:
+    {{- include "fraud-sms.labels" . | nindent 4 }}
+    app.kubernetes.io/component: model-job
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 1200
+  template:
+    metadata:
+      labels:
+        {{- include "fraud-sms.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: model-job
+    spec:
+      restartPolicy: Never
+      {{- include "fraud-sms.jobPodSecurity" . | nindent 6 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: train
+          image: "{{ .Values.training.image.repository }}:{{ .Values.training.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - { name: MLFLOW_TRACKING_URI, value: {{ .Values.mlflow.trackingUri | quote }} }
+            - { name: MODEL_NAME, value: {{ .Values.model.name | quote }} }
+            - { name: MODEL_ALIASES, value: {{ .Values.training.aliases | quote }} }
+            - { name: F1_THRESHOLD, value: {{ .Values.training.f1Threshold | quote }} }
+            - { name: BOOTSTRAP_CHAMPION, value: {{ .Values.training.bootstrapChampion | quote }} }
+          resources:
+            {{- toYaml .Values.training.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}

@@ -1,0 +1,7 @@
+apiVersion: v2
+name: fraud-sms
+description: API de détection de SMS frauduleux (modèle servi depuis le Model Registry MLflow)
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords: [mlops, fastapi, mlflow, canary]

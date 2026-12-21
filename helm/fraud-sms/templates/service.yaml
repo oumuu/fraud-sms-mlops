@@ -1,0 +1,42 @@
+# Service principal : sélectionne TOUS les Pods de l'API (stable + canary).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "fraud-sms.fullname" . }}
+  labels:
+    {{- include "fraud-sms.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+    fraud-sms/service: all
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    {{- include "fraud-sms.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+{{- /* Un Service par piste : l'Ingress répartit le trafic externe au pourcentage près */}}
+{{- $tracks := list "stable" }}
+{{- if .Values.canary.enabled }}{{- $tracks = append $tracks "canary" }}{{- end }}
+{{- range $track := $tracks }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "fraud-sms.fullname" $ }}-{{ $track }}
+  labels:
+    {{- include "fraud-sms.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: api
+    track: {{ $track }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "fraud-sms.selectorLabels" $ | nindent 4 }}
+    app.kubernetes.io/component: api
+    track: {{ $track }}
+  ports:
+    - name: http
+      port: {{ $.Values.service.port }}
+      targetPort: http
+{{- end }}

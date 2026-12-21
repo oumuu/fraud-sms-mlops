@@ -1,0 +1,14 @@
+fraud-sms {{ .Values.stable.image.tag }} déployé dans le namespace {{ .Release.Namespace }} ({{ .Values.config.environment }}).
+
+  Piste stable : modèle {{ .Values.model.name }}@{{ .Values.stable.modelAlias }}
+{{- if .Values.canary.enabled }}
+  Canary       : modèle {{ .Values.model.name }}@{{ .Values.canary.modelAlias }}, {{ .Values.canary.weight }} % du trafic
+{{- end }}
+
+Tester (minikube tunnel lancé dans un autre terminal) :
+  curl -s http://{{ .Values.ingress.host }}/model-info
+  curl -s -X POST http://{{ .Values.ingress.host }}/predict -H 'Content-Type: application/json' \
+       -d '{"text":"Vous avez gagné 500 000 FCFA, envoyez 5000 F de frais"}'
+
+Suivre :
+  kubectl -n {{ .Release.Namespace }} get deploy,pods,hpa,pdb

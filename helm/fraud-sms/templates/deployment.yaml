@@ -1,0 +1,126 @@
+{{- /*
+Deux Deployments possibles derrière le même Service « fraud-sms » :
+  - <nom>-stable : toujours présent, modèle « champion » (ou « challenger » en staging)
+  - <nom>-canary : seulement pendant un canary, avec la nouvelle image et le nouveau modèle
+*/ -}}
+{{- $tracks := list "stable" -}}
+{{- if .Values.canary.enabled -}}{{- $tracks = append $tracks "canary" -}}{{- end -}}
+{{- range $track := $tracks }}
+{{- $cfg := index $.Values $track }}
+{{- $alias := $cfg.modelAlias }}
+{{- if eq $track "canary" }}{{- $alias = required "canary.modelAlias est requis quand canary.enabled=true" $cfg.modelAlias }}{{- end }}
+{{- $image := include "fraud-sms.image" (list $ $track) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "fraud-sms.fullname" $ }}-{{ $track }}
+  labels:
+    {{- include "fraud-sms.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: api
+    track: {{ $track }}
+spec:
+  {{- if not (and (eq $track "stable") $.Values.autoscaling.enabled) }}
+  replicas: {{ $cfg.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: {{ $.Values.strategy.maxSurge }}
+      maxUnavailable: {{ $.Values.strategy.maxUnavailable }}
+  selector:
+    matchLabels:
+      {{- include "fraud-sms.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: api
+      track: {{ $track }}
+  template:
+    metadata:
+      labels:
+        {{- include "fraud-sms.selectorLabels" $ | nindent 8 }}
+        app.kubernetes.io/component: api
+        app.kubernetes.io/version: {{ (splitList ":" $image | last) | quote }}
+        track: {{ $track }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") $ | sha256sum }}
+        fraud-sms/model-alias: {{ $alias | quote }}
+        {{- if and (eq $track "stable") $.Values.modelPromotion.gitSha }}
+        fraud-sms/champion-git-sha: {{ $.Values.modelPromotion.gitSha | quote }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "fraud-sms.serviceAccountName" $ }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml $.Values.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: 20
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "fraud-sms.selectorLabels" $ | nindent 14 }}
+              track: {{ $track }}
+      containers:
+        - name: api
+          image: {{ $image }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: {{ include "fraud-sms.fullname" $ }}-config
+          env:
+            - name: MODEL_ALIAS
+              value: {{ $alias | quote }}
+            - name: DEPLOY_TRACK
+              value: {{ $track }}
+            - name: APP_VERSION
+              value: {{ (splitList ":" $image | last) | quote }}
+            - name: ADMIN_TOKEN_FILE
+              value: /var/run/secrets/fraud-sms/admin-token
+            {{- if and $cfg.failRate (ne (toString $cfg.failRate) "0") }}
+            - name: FAIL_RATE
+              value: {{ $cfg.failRate | quote }}
+            {{- end }}
+            {{- range $k, $v := $cfg.extraEnv }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+          startupProbe:
+            httpGet: { path: {{ $.Values.probes.startup.path }}, port: http }
+            periodSeconds: {{ $.Values.probes.startup.periodSeconds }}
+            failureThreshold: {{ $.Values.probes.startup.failureThreshold }}
+          readinessProbe:
+            httpGet: { path: {{ $.Values.probes.readiness.path }}, port: http }
+            periodSeconds: {{ $.Values.probes.readiness.periodSeconds }}
+            failureThreshold: {{ $.Values.probes.readiness.failureThreshold }}
+          livenessProbe:
+            httpGet: { path: {{ $.Values.probes.liveness.path }}, port: http }
+            periodSeconds: {{ $.Values.probes.liveness.periodSeconds }}
+            failureThreshold: {{ $.Values.probes.liveness.failureThreshold }}
+          resources:
+            {{- toYaml $.Values.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml $.Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: secrets
+              mountPath: /var/run/secrets/fraud-sms
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: secrets
+          secret:
+            secretName: {{ $.Values.secret.name }}
+            optional: true
+{{- end }}

@@ -1,0 +1,15 @@
+{{- if .Values.pdb.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "fraud-sms.fullname" . }}-stable
+  labels:
+    {{- include "fraud-sms.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "fraud-sms.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: api
+      track: stable
+{{- end }}

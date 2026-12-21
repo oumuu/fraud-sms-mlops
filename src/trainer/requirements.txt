@@ -1,0 +1,7 @@
+# Image d'entraînement : versions figées (reproductibilité)
+mlflow-skinny==3.18.2
+skops==0.16.0
+scikit-learn==1.6.1
+numpy==2.1.3
+scipy==1.14.1
+pandas==2.2.3

@@ -1,0 +1,9 @@
+# Liste blanche : code d'entraînement + données (rien d'autre, surtout pas secrets/)
+*
+!src/trainer/requirements.txt
+!src/trainer/fraudsms/**
+!data/download_data.py
+!data/sms_fr.csv
+!data/raw/SMSSpamCollection
+**/__pycache__
+**/*.pyc

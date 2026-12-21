@@ -1,0 +1,88 @@
+# Règles d'alerte (évaluées par Prometheus, envoyées à Alertmanager).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: fraud-sms-alerts
+  labels:
+    app.kubernetes.io/part-of: fraud-sms
+spec:
+  groups:
+    - name: fraud-sms.api
+      rules:
+        - alert: FraudSmsHighErrorRate
+          expr: |
+            (
+              sum by (namespace, track) (rate(fraud_sms_http_requests_total{route=~"/predict.*", status=~"5.."}[5m]))
+              /
+              sum by (namespace, track) (rate(fraud_sms_http_requests_total{route=~"/predict.*"}[5m]))
+            ) > 0.02
+          for: 5m
+          labels: { severity: critical }
+          annotations:
+            summary: "Taux d'erreur de l'API > 2 % ({{ $labels.namespace }}, piste {{ $labels.track }})"
+            description: "{{ $value | humanizePercentage }} des requêtes /predict échouent depuis 5 minutes."
+
+        - alert: FraudSmsSpamRatioAbnormal
+          expr: |
+            abs(
+              sum by (namespace) (rate(fraud_sms_predictions_total{label="spam"}[30m]))
+              /
+              sum by (namespace) (rate(fraud_sms_predictions_total[30m]))
+              - on (namespace) group_left
+              avg by (namespace) (fraud_sms_training_spam_ratio)
+            ) > 0.15
+            and on (namespace)
+            sum by (namespace) (rate(fraud_sms_predictions_total[30m])) > 0.05
+          for: 15m
+          labels: { severity: warning }
+          annotations:
+            summary: "Part de spams prédits anormale ({{ $labels.namespace }})"
+            description: "La part de SMS classés spam s'écarte de plus de 15 points de celle des données d'entraînement."
+
+        - alert: FraudSmsHighLatencyP95
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le, namespace, track) (rate(fraud_sms_http_request_duration_seconds_bucket{route="/predict"}[5m]))
+            ) > 0.3
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: "Latence p95 > 300 ms ({{ $labels.namespace }}, piste {{ $labels.track }})"
+
+        - alert: FraudSmsNoReadyPod
+          expr: sum by (namespace) (kube_deployment_status_replicas_available{deployment="fraud-sms-stable"}) < 1
+          for: 2m
+          labels: { severity: critical }
+          annotations:
+            summary: "Aucun Pod de l'API prêt dans {{ $labels.namespace }}"
+
+        - alert: FraudSmsCanaryWorseThanStable
+          expr: |
+            (
+              sum by (namespace) (rate(fraud_sms_http_requests_total{track="canary", route=~"/predict.*", status=~"5.."}[5m]))
+              / sum by (namespace) (rate(fraud_sms_http_requests_total{track="canary", route=~"/predict.*"}[5m]))
+            )
+            - on (namespace)
+            (
+              sum by (namespace) (rate(fraud_sms_http_requests_total{track="stable", route=~"/predict.*", status=~"5.."}[5m]))
+              / sum by (namespace) (rate(fraud_sms_http_requests_total{track="stable", route=~"/predict.*"}[5m]))
+            ) > 0.01
+          for: 3m
+          labels: { severity: critical }
+          annotations:
+            summary: "Le canary fait plus d'erreurs que la version stable : abandonner (make canary-abort)"
+
+    - name: fraud-sms.argocd
+      rules:
+        - alert: ArgoCDAppOutOfSync
+          expr: max by (name) (argocd_app_info{sync_status="OutOfSync"}) == 1
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: "Application Argo CD {{ $labels.name }} désynchronisée de Git depuis 5 minutes"
+        - alert: ArgoCDAppDegraded
+          expr: max by (name) (argocd_app_info{health_status=~"Degraded|Missing"}) == 1
+          for: 2m
+          labels: { severity: critical }
+          annotations:
+            summary: "Application Argo CD {{ $labels.name }} en état {{ $labels.health_status }}"

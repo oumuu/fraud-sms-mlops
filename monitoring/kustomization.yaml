@@ -1,0 +1,15 @@
+# Configuration de supervision déployée par Argo CD (application « monitoring-config ») :
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: monitoring
+resources:
+  - alerts/prometheus-rules.yaml
+  - argocd-servicemonitors.yaml
+configMapGenerator:
+  - name: grafana-dashboard-fraud-sms
+    files:
+      - dashboards/fraud-sms.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"

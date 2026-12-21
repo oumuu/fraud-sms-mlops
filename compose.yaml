@@ -1,0 +1,190 @@
+# Plateforme MLOps locale : docker compose up -d
+
+name: fraud-sms
+
+x-hardening: &hardening
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: ["ALL"]
+
+x-logging: &logging
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  postgres:
+    image: postgres:16.6-alpine
+    environment:
+      POSTGRES_DB: mlflow
+      POSTGRES_USER: mlflow
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [mlops]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mlflow -d mlflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512M }
+    restart: unless-stopped
+    <<: *logging
+
+  minio:
+    image: bitnamilegacy/minio:2025.7.23-debian-12-r3
+    environment:
+      MINIO_ROOT_USER_FILE: /run/secrets/minio_root_user
+      MINIO_ROOT_PASSWORD_FILE: /run/secrets/minio_root_password
+      MINIO_DEFAULT_BUCKETS: mlflow
+    secrets: [minio_root_user, minio_root_password]
+    volumes:
+      - miniodata:/bitnami/minio/data
+    networks: [mlops]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512M }
+    restart: unless-stopped
+    <<: *logging
+
+  mlflow:
+    build:
+      context: .
+      dockerfile: docker/mlflow.Dockerfile
+    image: ${REGISTRY:-localhost:5001}/fraud-sms-mlflow:${MLFLOW_IMAGE_TAG:-3.18.2-1}
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: mlflow
+      POSTGRES_USER: mlflow
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      AWS_ACCESS_KEY_ID_FILE: /run/secrets/minio_root_user
+      AWS_SECRET_ACCESS_KEY_FILE: /run/secrets/minio_root_password
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      MLFLOW_ARTIFACTS_BUCKET: mlflow
+    secrets: [postgres_password, minio_root_user, minio_root_password]
+    ports:
+      - "5050:5000"
+    networks: [mlops, serving]
+    depends_on:
+      postgres: { condition: service_healthy }
+      minio: { condition: service_healthy }
+    read_only: true
+    tmpfs: ["/tmp"]
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 1G }
+    restart: unless-stopped
+    <<: [*hardening, *logging]
+
+  trainer:
+    build:
+      context: .
+      dockerfile: docker/trainer.Dockerfile
+      args:
+        APP_VERSION: ${APP_TAG:-1.0.0-local}
+        GIT_SHA: ${GIT_SHA:-local}
+    image: ${REGISTRY:-localhost:5001}/fraud-sms-trainer:${APP_TAG:-1.0.0-local}
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      F1_THRESHOLD: ${F1_THRESHOLD:-0.90}
+      MODEL_ALIASES: challenger
+      BOOTSTRAP_CHAMPION: "true"
+    networks: [mlops]
+    depends_on:
+      mlflow: { condition: service_healthy }
+    read_only: true
+    tmpfs: ["/tmp"]
+    restart: "no"
+    deploy:
+      resources:
+        limits: { cpus: "2.0", memory: 1536M }
+    <<: [*hardening, *logging]
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+      args:
+        APP_VERSION: ${APP_TAG:-1.0.0-local}
+        GIT_SHA: ${GIT_SHA:-local}
+    image: ${REGISTRY:-localhost:5001}/fraud-sms-api:${APP_TAG:-1.0.0-local}
+    environment:
+      MODEL_NAME: fraud-sms
+      MODEL_ALIAS: ${MODEL_ALIAS:-champion}
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      SPAM_THRESHOLD: ${SPAM_THRESHOLD:-0.5}
+      DEPLOY_TRACK: local
+      ENVIRONMENT: compose
+      ADMIN_TOKEN_FILE: /run/secrets/admin_token
+    secrets: [admin_token]
+    ports:
+      - "8000:8000"
+    networks: [serving]
+    depends_on:
+      trainer: { condition: service_completed_successfully }
+      mlflow: { condition: service_healthy }
+    read_only: true
+    tmpfs: ["/tmp"]
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512M }
+    restart: unless-stopped
+    <<: [*hardening, *logging]
+
+  registry:
+    image: registry:2.8.3
+    ports:
+      - "127.0.0.1:5001:5000"
+    volumes:
+      - registrydata:/var/lib/registry
+    networks: [tools]
+    restart: unless-stopped
+    <<: *logging
+
+  jupyter:
+    build:
+      context: .
+      dockerfile: docker/jupyter.Dockerfile
+    image: ${REGISTRY:-localhost:5001}/fraud-sms-jupyter:${APP_TAG:-1.0.0-local}
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      JUPYTER_TOKEN_FILE: /run/secrets/jupyter_token
+      DATA_DIR: /home/app/data
+    secrets: [jupyter_token]
+    ports:
+      - "127.0.0.1:8888:8888"
+    volumes:
+      - ./notebooks:/home/app/notebooks
+      - ./data:/home/app/data:ro
+    networks: [mlops]
+    depends_on:
+      mlflow: { condition: service_healthy }
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 1G }
+    restart: unless-stopped
+    <<: [*hardening, *logging]
+
+networks:
+  mlops:
+  serving:
+  tools:
+
+volumes:
+  pgdata:
+  miniodata:
+  registrydata:
+
+secrets:
+  postgres_password:   { file: ./secrets/postgres_password.txt }
+  minio_root_user:     { file: ./secrets/minio_root_user.txt }
+  minio_root_password: { file: ./secrets/minio_root_password.txt }
+  admin_token:         { file: ./secrets/admin_token.txt }
+  jupyter_token:       { file: ./secrets/jupyter_token.txt }

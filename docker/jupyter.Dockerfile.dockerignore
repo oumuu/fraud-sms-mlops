@@ -1,0 +1,4 @@
+*
+!src/trainer/requirements.txt
+!src/trainer/fraudsms/**
+**/__pycache__

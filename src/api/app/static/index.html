@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Fraud SMS — Analyse de messages</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2327272a'/%3E%3Cpath d='M4 5h8v5H7l-3 2z' fill='%23fafafa'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #f6f6f4;
+    --surface: #ffffff;
+    --ink: #1f1f1d;
+    --ink-2: #4a4a46;
+    --muted: #7a7a74;
+    --line: #e3e3de;
+    --line-2: #d3d3cc;
+    --fraud: #a1342b;
+    --fraud-bg: #f8efed;
+    --legit: #2f6248;
+    --legit-bg: #edf3ef;
+    --focus: #1f1f1d;
+    --radius: 6px;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --surface: #1e1e1c; --ink: #ecece8; --ink-2: #c4c4be; --muted: #8e8e87;
+      --line: #2e2e2b; --line-2: #3d3d39; --fraud: #e08a80; --fraud-bg: #2a1e1c;
+      --legit: #8fc2a5; --legit-bg: #1b2620; --focus: #ecece8;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-feature-settings: "tnum" 1;
+  }
+  a { color: inherit; text-underline-offset: 3px; text-decoration-color: var(--line-2); }
+  a:hover { text-decoration-color: currentColor; }
+
+  /* En-tête */
+  header { border-bottom: 1px solid var(--line); background: var(--surface); }
+  .bar { max-width: 1120px; margin: 0 auto; padding: 14px 24px; display: flex; align-items: center; gap: 16px; }
+  .brand { font-weight: 600; letter-spacing: -0.01em; }
+  .brand span { color: var(--muted); font-weight: 400; }
+  .env { margin-left: auto; display: flex; align-items: center; gap: 14px; font-size: 13px; color: var(--muted); }
+  .status { display: inline-flex; align-items: center; gap: 7px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line-2); }
+  .dot.ok { background: var(--legit); }
+  .dot.ko { background: var(--fraud); }
+
+  /* Mise en page */
+  main { max-width: 1120px; margin: 0 auto; padding: 32px 24px 56px; display: grid; gap: 32px;
+         grid-template-columns: minmax(0, 1fr) 320px; align-items: start; }
+  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 600px) {
+    .bar { flex-wrap: wrap; padding: 12px 16px; row-gap: 4px; }
+    .env { margin-left: 0; width: 100%; justify-content: space-between; }
+    main { padding: 24px 16px 40px; }
+    .hint { display: none; }
+    .toolbar button:first-of-type { margin-left: auto; }
+    th.time, td.time { display: none; }
+    footer { padding: 0 16px 24px; }
+  }
+  h1 { font-size: 22px; line-height: 1.3; letter-spacing: -0.015em; margin: 0 0 6px; font-weight: 600; }
+  .lead { color: var(--ink-2); margin: 0 0 24px; max-width: 60ch; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted);
+       font-weight: 600; margin: 0 0 12px; }
+  section + section { margin-top: 32px; }
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+
+  /* Saisie */
+  .editor { padding: 0; }
+  label.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  textarea {
+    display: block; width: 100%; min-height: 132px; padding: 16px 18px; border: 0; resize: vertical;
+    background: transparent; color: var(--ink); font: inherit; font-size: 16px; line-height: 1.5;
+    border-radius: var(--radius) var(--radius) 0 0;
+  }
+  textarea:focus { outline: none; }
+  .editor:focus-within { border-color: var(--ink-2); }
+  .toolbar { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 18px; border-top: 1px solid var(--line); }
+  .count { font-size: 13px; color: var(--muted); }
+  .count.over { color: var(--fraud); }
+  .hint { font-size: 13px; color: var(--muted); margin-left: auto; }
+  kbd { font: 12px var(--mono); border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; }
+  button {
+    font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; border-radius: var(--radius);
+    padding: 7px 14px; border: 1px solid var(--line-2); background: var(--surface); color: var(--ink);
+  }
+  button:hover { border-color: var(--ink-2); }
+  button.primary { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+  button.primary:hover { opacity: .88; }
+  button:disabled { opacity: .5; cursor: default; }
+  button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+  .examples { margin-top: 14px; font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 18px; }
+  .examples button { all: unset; cursor: pointer; color: var(--ink-2); text-decoration: underline;
+                     text-decoration-color: var(--line-2); text-underline-offset: 3px; }
+  .examples button:hover { text-decoration-color: currentColor; }
+  .examples button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 2px; }
+
+  /* Résultat */
+  .result { padding: 20px 22px; border-left: 3px solid var(--line-2); }
+  .result.fraud { border-left-color: var(--fraud); }
+  .result.legit { border-left-color: var(--legit); }
+  .verdict { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .verdict strong { font-size: 20px; letter-spacing: -0.01em; }
+  .fraud .verdict strong { color: var(--fraud); }
+  .legit .verdict strong { color: var(--legit); }
+  .verdict span { color: var(--muted); font-size: 14px; }
+  .scale { position: relative; height: 6px; background: var(--line); border-radius: 3px; margin: 18px 0 6px; }
+  .scale .fill { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 3px; background: var(--ink-2);
+                 transition: width .35s ease; }
+  .fraud .scale .fill { background: var(--fraud); }
+  .legit .scale .fill { background: var(--legit); }
+  .scale .tick { position: absolute; top: -4px; width: 1px; height: 14px; background: var(--ink); }
+  .scale-legend { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+  .meta { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 18px;
+          padding-top: 16px; border-top: 1px solid var(--line); font-size: 13px; }
+  @media (max-width: 600px) { .meta { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .meta div span { display: block; color: var(--muted); }
+  .meta div b { font-weight: 500; font-family: var(--mono); font-size: 12.5px; word-break: break-all; }
+  .error { padding: 14px 18px; color: var(--fraud); background: var(--fraud-bg); border-color: transparent; }
+  .placeholder { padding: 20px 22px; color: var(--muted); font-size: 14px; }
+
+  /* Historique */
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; font-weight: 500; color: var(--muted); }
+  tr:last-child td { border-bottom: 0; }
+  td.text { color: var(--ink-2); max-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  td.num { font-family: var(--mono); font-size: 13px; text-align: right; white-space: nowrap; }
+  td.time { color: var(--muted); white-space: nowrap; font-size: 13px; }
+  .tag { display: inline-block; font-size: 12px; font-weight: 500; padding: 1px 8px; border-radius: 4px; white-space: nowrap; }
+  .tag.fraud { color: var(--fraud); background: var(--fraud-bg); }
+  .tag.legit { color: var(--legit); background: var(--legit-bg); }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover td { background: var(--bg); }
+
+  /* Colonne modèle */
+  aside .panel { padding: 4px 18px; }
+  dl { margin: 0; }
+  dl div { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+  dl div:last-child { border-bottom: 0; }
+  dt { color: var(--muted); white-space: nowrap; }
+  dd { margin: 0; text-align: right; min-width: 0; overflow-wrap: anywhere; }
+  dd.mono { font-family: var(--mono); font-size: 12.5px; }
+  .links { margin-top: 14px; font-size: 13.5px; display: flex; flex-direction: column; gap: 6px; color: var(--ink-2); }
+  .note { margin-top: 18px; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+
+  footer { max-width: 1120px; margin: 0 auto; padding: 0 24px 32px; font-size: 12.5px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <div class="brand">Fraud SMS <span>/ analyse de messages</span></div>
+    <div class="env">
+      <span id="env">—</span>
+      <span class="status"><span class="dot" id="dot"></span><span id="status">Connexion…</span></span>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div>
+    <section>
+      <h1>Ce SMS est-il une arnaque ?</h1>
+      <p class="lead">Collez le texte d'un message reçu. Le modèle en service, chargé depuis le registre MLflow,
+        estime la probabilité qu'il s'agisse d'une fraude (faux gain, faux transfert, demande de code secret…).</p>
+
+      <div class="panel editor">
+        <label class="sr" for="text">Texte du SMS</label>
+        <textarea id="text" maxlength="1000" spellcheck="false"
+          placeholder="Exemple : Cher client, une erreur de transfert de 75 000 FCFA a été faite vers votre numéro…"></textarea>
+        <div class="toolbar">
+          <span class="count" id="count">0 / 1000</span>
+          <span class="hint"><kbd id="mod">Ctrl</kbd> + <kbd>Entrée</kbd></span>
+          <button type="button" id="clear">Effacer</button>
+          <button type="button" class="primary" id="go">Analyser</button>
+        </div>
+      </div>
+
+      <div class="examples">
+        <span>Essayer :</span>
+        <button type="button" data-ex="Maman, je suis bien arrivé à Ségou. Je t'appelle ce soir après le dîner.">message personnel</button>
+        <button type="button" data-ex="URGENT : votre compte Mobile Money sera suspendu dans 24h. Envoyez votre code secret au 70 00 00 00 pour le réactiver.">demande de code secret</button>
+        <button type="button" data-ex="Cher client, une erreur de transfert de 75 000 FCFA a été faite vers votre numéro. Merci de renvoyer la somme au 66 12 34 56.">faux transfert</button>
+        <button type="button" data-ex="WINNER!! As a valued network customer you have been selected to receive a £900 prize reward. Call 09061701461 to claim.">spam en anglais</button>
+      </div>
+    </section>
+
+    <section aria-live="polite">
+      <h2>Résultat</h2>
+      <div id="result" class="panel placeholder">Aucune analyse pour l'instant.</div>
+    </section>
+
+    <section>
+      <h2>Historique de la session</h2>
+      <div class="panel" id="history-panel">
+        <div class="placeholder" id="history-empty">Les messages analysés apparaîtront ici.</div>
+        <table id="history" hidden>
+          <thead><tr><th class="time">Heure</th><th>Message</th><th>Verdict</th><th style="text-align:right">Probabilité</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <aside>
+    <h2>Modèle en service</h2>
+    <div class="panel"><dl id="info"><div><dt>Chargement…</dt><dd></dd></div></dl></div>
+    <div class="links">
+      <a href="docs">Documentation de l'API</a>
+      <a href="model-info">Informations brutes (JSON)</a>
+      <a href="metrics">Métriques Prometheus</a>
+    </div>
+    <p class="note">La probabilité de fraude est estimée par le modèle. Au-delà du seuil, le message est classé frauduleux.
+      Les messages analysés ne sont pas enregistrés.</p>
+  </aside>
+</main>
+
+<footer id="footer"></footer>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const nf = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const pf = new Intl.NumberFormat("fr-FR", { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const pct = (p) => (p > 0.999 ? "> 99,9 %" : p < 0.001 ? "< 0,1 %" : pf.format(p));
+const MAX_HISTORY = 8;
+let threshold = 0.5;
+let busy = false;
+
+if (/Mac|iPhone|iPad/.test(navigator.platform)) $("mod").textContent = "⌘";
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+function fmtDate(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return isNaN(d) ? iso : d.toLocaleString("fr-FR", { dateStyle: "medium", timeStyle: "short" });
+}
+
+async function readJson(r) {
+  try { return await r.json(); } catch { return {}; }
+}
+
+function errorMessage(status, body) {
+  if (status === 503) return "Le modèle est en cours de chargement. Réessayez dans quelques secondes.";
+  if (status === 422) return "Le message doit contenir entre 1 et 1000 caractères.";
+  if (status === 0) return "Le service est injoignable.";
+  const detail = typeof body.detail === "string" ? ` (${body.detail})` : "";
+  return `Le service a renvoyé une erreur ${status}${detail}.`;
+}
+
+/* Modèle en service */
+async function loadInfo() {
+  let d;
+  try {
+    const r = await fetch("model-info", { cache: "no-store" });
+    d = await readJson(r);
+  } catch {
+    setStatus("ko", "Service injoignable");
+    setTimeout(loadInfo, 5000);
+    return;
+  }
+  const m = d.model || {};
+  const app = d.app || {};
+  threshold = typeof d.spam_threshold === "number" ? d.spam_threshold : threshold;
+  $("env").textContent = [app.environment, app.track].filter(Boolean).join(" · ");
+  setStatus(d.ready ? "ok" : "", d.ready ? "Modèle prêt" : "Chargement du modèle…");
+
+  const rows = [
+    ["Modèle", m.name ? `${m.name}@${m.alias}` : "—", true],
+    ["Version", m.version ?? "—"],
+    ["Algorithme", m.algorithm || "—"],
+    ["F1 spam (test)", typeof m.f1_spam === "number" ? nf.format(m.f1_spam) : "—"],
+    ["Seuil de décision", pf.format(threshold)],
+    ["Entraîné le", fmtDate(m.trained_at)],
+    ["Commit", m.git_sha || "—", true],
+    ["Données (sha256)", m.data_sha256 ? m.data_sha256.slice(0, 12) : "—", true],
+    ["Image de l'API", app.version || "—", true],
+    ["Instance", app.served_by || "—", true],
+  ];
+  $("info").replaceChildren(...rows.map(([k, v, mono]) =>
+    el("div", {}, el("dt", { textContent: k }), el("dd", { textContent: v, className: mono ? "mono" : "" }))));
+  $("footer").textContent = `Run MLflow ${m.run_id ? m.run_id.slice(0, 12) : "—"} · chargé le ${fmtDate(m.loaded_at)}`;
+  if (!d.ready) setTimeout(loadInfo, 3000);
+}
+
+function setStatus(kind, label) {
+  $("dot").className = "dot" + (kind ? " " + kind : "");
+  $("status").textContent = label;
+}
+
+/* Analyse */
+async function analyse() {
+  const text = $("text").value.trim();
+  if (!text || busy) return;
+  busy = true; $("go").disabled = true; $("go").textContent = "Analyse…";
+  let r, d;
+  try {
+    r = await fetch("predict", { method: "POST", headers: { "Content-Type": "application/json" },
+                                 body: JSON.stringify({ text }) });
+    d = await readJson(r);
+  } catch {
+    r = { ok: false, status: 0 }; d = {};
+  } finally {
+    busy = false; $("go").disabled = false; $("go").textContent = "Analyser";
+  }
+  if (!r.ok) {
+    $("result").className = "panel error";
+    $("result").textContent = errorMessage(r.status, d);
+    return;
+  }
+  renderResult(d);
+  addHistory(text, d);
+}
+
+function renderResult(d) {
+  const fraud = d.is_spam;
+  const p = d.spam_probability;
+  const box = $("result");
+  box.className = "panel result " + (fraud ? "fraud" : "legit");
+  const fill = el("div", { className: "fill" });
+  const tick = el("div", { className: "tick", title: "Seuil de décision" });
+  tick.style.left = `${d.threshold * 100}%`;
+  box.replaceChildren(
+    el("div", { className: "verdict" },
+      el("strong", { textContent: fraud ? "Frauduleux" : "Légitime" }),
+      el("span", { textContent: fraud
+        ? "Ce message présente les caractéristiques d'une arnaque."
+        : "Aucun signe d'arnaque détecté." })),
+    el("div", { className: "scale" }, fill, tick),
+    el("div", { className: "scale-legend" },
+      el("span", { textContent: `Probabilité de fraude : ${pct(p)}` }),
+      el("span", { textContent: `seuil ${pf.format(d.threshold)}` })),
+    el("div", { className: "meta" },
+      ...[["Modèle", `v${d.model_version} @${d.model_alias}`], ["Piste", d.track],
+          ["Latence", `${nf.format(d.latency_ms)} ms`], ["Instance", d.served_by]]
+        .map(([k, v]) => el("div", {}, el("span", { textContent: k }), el("b", { textContent: v })))),
+  );
+  requestAnimationFrame(() => { fill.style.width = `${Math.max(p * 100, 1)}%`; });
+}
+
+function addHistory(text, d) {
+  const tbody = $("history").querySelector("tbody");
+  const time = new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const row = el("tr", { title: text },
+    el("td", { className: "time", textContent: time }),
+    el("td", { className: "text", textContent: text }),
+    el("td", {}, el("span", { className: "tag " + (d.is_spam ? "fraud" : "legit"),
+                              textContent: d.is_spam ? "Frauduleux" : "Légitime" })),
+    el("td", { className: "num", textContent: pct(d.spam_probability) }));
+  row.onclick = () => { setText(text); $("text").focus(); };
+  tbody.prepend(row);
+  while (tbody.rows.length > MAX_HISTORY) tbody.deleteRow(-1);
+  $("history").hidden = false; $("history-empty").hidden = true;
+}
+
+/* Saisie */
+function setText(t) { $("text").value = t; updateCount(); }
+function updateCount() {
+  const n = $("text").value.length;
+  $("count").textContent = `${n} / 1000`;
+  $("count").classList.toggle("over", n >= 1000);
+}
+$("text").addEventListener("input", updateCount);
+$("text").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); analyse(); }
+});
+$("go").onclick = analyse;
+$("clear").onclick = () => { setText(""); $("text").focus(); };
+document.querySelectorAll("[data-ex]").forEach((b) => { b.onclick = () => { setText(b.dataset.ex); analyse(); }; });
+
+updateCount();
+loadInfo();
+</script>
+</body>
+</html>

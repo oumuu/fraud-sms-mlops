@@ -1,0 +1,45 @@
+# Génération de charge DANS le cluster (pour le HPA) : 4 Pods busybox envoient des requêtes
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: loadtest
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: loadgen
+  namespace: loadtest
+spec:
+  parallelism: 4
+  completions: 4
+  backoffLimit: 0
+  activeDeadlineSeconds: 360
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: load
+          image: busybox:1.37.0
+          command: ["sh", "-c"]
+          args:
+            - |
+              end=$(( $(date +%s) + 300 ))
+              while [ "$(date +%s)" -lt "$end" ]; do
+                wget -q -O /dev/null --header "Host: fraud-sms.127.0.0.1.nip.io" \
+                  --header "Content-Type: application/json" \
+                  --post-data '{"text":"Felicitations vous avez gagne 500000 FCFA envoyez 5000 F de frais"}' \
+                  http://ingress-nginx-controller.ingress-nginx.svc.cluster.local/predict || true
+              done
+          resources:
+            requests: { cpu: 50m, memory: 16Mi }
+            limits: { cpu: 200m, memory: 32Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }

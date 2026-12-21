@@ -1,0 +1,6 @@
+# Liste blanche : seul le code de l'API entre dans le contexte de build
+*
+!src/api/requirements.txt
+!src/api/app/**
+**/__pycache__
+**/*.pyc

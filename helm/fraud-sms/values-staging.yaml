@@ -12,6 +12,9 @@ training:
   image:
     tag: "1.0.0-805003f"   # gitops:staging.trainer.tag
 
+retraining:
+  enabled: true
+
 autoscaling:
   minReplicas: 1
   maxReplicas: 3

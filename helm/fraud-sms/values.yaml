@@ -48,6 +48,13 @@ training:
     requests: { cpu: 250m, memory: 512Mi }
     limits: { cpu: "1", memory: 1536Mi }
 
+retraining:
+  enabled: false
+  schedule: "0 2 * * 0"
+  timeZone: Africa/Bamako
+  suspend: false
+  aliases: challenger
+
 modelPromotion:
   gitSha: ""
   toAlias: champion

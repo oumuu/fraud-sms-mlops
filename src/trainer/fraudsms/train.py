@@ -14,6 +14,8 @@ Configuration (variables d'environnement, aucune valeur en dur) :
     BOOTSTRAP_CHAMPION    true : pose aussi « champion » s'il n'existe encore aucun champion
     GIT_SHA, IMAGE_TAG    traçabilité (injectés à la construction de l'image)
     FORCE_TRAIN           true : ré-entraîne même si ce commit a déjà son modèle
+    TRAINING_TRIGGER      deploy (défaut) ou scheduled : un réentraînement planifié repart
+                          toujours de zéro et ne déplace pas l'alias git_<commit>
     OUTPUT_DIR            où écrire metrics.json
 """
 from __future__ import annotations
@@ -42,7 +44,7 @@ from sklearn.model_selection import train_test_split
 
 from fraudsms.data import dataset_fingerprint, load_dataset
 from fraudsms.pipelines import build_candidates
-from fraudsms.registry import env_bool, get_version_by_alias, git_alias, wait_for_server
+from fraudsms.registry import aliases_for, env_bool, get_version_by_alias, git_alias, wait_for_server
 
 EXIT_GATE_FAILED = 2
 COMPARED_METRICS = ("f1_spam", "precision_spam", "recall_spam", "roc_auc")
@@ -115,7 +117,9 @@ def main() -> int:
     bootstrap_champion = env_bool("BOOTSTRAP_CHAMPION", True)
     git_sha = os.getenv("GIT_SHA", "local")
     image_tag = os.getenv("IMAGE_TAG", "local")
-    force = env_bool("FORCE_TRAIN", False)
+    trigger = os.getenv("TRAINING_TRIGGER", "deploy")
+    scheduled = trigger == "scheduled"
+    force = env_bool("FORCE_TRAIN", False) or scheduled
     test_size = float(os.getenv("TEST_SIZE", "0.2"))
     seed = int(os.getenv("RANDOM_STATE", "42"))
     out_dir = Path(os.getenv("OUTPUT_DIR", "outputs"))
@@ -130,7 +134,7 @@ def main() -> int:
     client = MlflowClient()
 
     fingerprint = dataset_fingerprint(data_dir)
-    all_aliases = [*aliases, git_alias(git_sha)]
+    all_aliases = aliases_for(aliases, git_sha, scheduled)
 
     if register and not force:
         existing = get_version_by_alias(client, model_name, git_alias(git_sha))
@@ -150,9 +154,11 @@ def main() -> int:
           f"- entraînement {len(x_train)} / test {len(x_test)}", flush=True)
 
     results = []
-    with mlflow.start_run(run_name=f"entrainement-{git_sha}") as parent:
+    run_name = (f"reentrainement-planifie-{datetime.now(UTC):%Y-%m-%d}" if scheduled
+                else f"entrainement-{git_sha}")
+    with mlflow.start_run(run_name=run_name) as parent:
         mlflow.set_tags({"git_sha": git_sha, "image_tag": image_tag, "data_sha256": fingerprint,
-                         "role": "parent"})
+                         "role": "parent", "trigger": trigger})
         mlflow.log_params({"n_samples": len(df), "n_train": len(x_train), "n_test": len(x_test),
                            "test_size": test_size, "random_state": seed, "f1_threshold": threshold})
         mlflow.log_metric("spam_ratio_train", round(spam_ratio, 4))
@@ -219,6 +225,7 @@ def main() -> int:
                     "run_id": best["run_id"], "candidate": best["name"],
                     "algorithm": best["params"]["algorithm"], "f1_spam": str(best_f1),
                     "spam_ratio_train": str(round(spam_ratio, 4)), "trained_at": summary["trained_at"],
+                    "trigger": trigger,
                 }
                 for key, value in version_tags.items():
                     client.set_model_version_tag(model_name, mv.version, key, value)

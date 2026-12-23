@@ -14,6 +14,12 @@ def git_alias(git_sha: str) -> str:
     return f"git_{git_sha}"
 
 
+def aliases_for(aliases: list[str], git_sha: str, scheduled: bool) -> list[str]:
+    """Alias à poser sur une nouvelle version. Un réentraînement planifié garde l'alias
+    git_<commit> sur le modèle produit au déploiement de ce commit."""
+    return list(aliases) if scheduled else [*aliases, git_alias(git_sha)]
+
+
 def wait_for_server(tracking_uri: str, timeout: int = 300) -> None:
     """Attend que le serveur MLflow réponde (utile au démarrage d'une stack ou d'un Job)."""
     if not tracking_uri.startswith("http"):

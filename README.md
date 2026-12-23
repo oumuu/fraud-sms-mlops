@@ -265,6 +265,17 @@ make helm-lint              # lint + rendu du chart pour les deux environnements
 
 > Attention : `APP_TAG` doit être identique entre `make k8s-images` et `make k8s-local`. Il vaut `VERSION-<sha du commit>`, donc refaites `make k8s-images` après chaque commit.
 
+### 5.3 Réentraînement planifié
+
+Les arnaques évoluent : en staging, un CronJob (`fraud-sms-retrain`) réentraîne le modèle chaque dimanche à 2 h (heure de Bamako). Le nouveau modèle passe la même porte de qualité (F1 ≥ 0,90) et reçoit l'alias `challenger`. Il ne touche ni `champion`, ni l'alias `git_<commit>` du modèle d'origine : il n'atteint la production qu'après le canary. Dans MLflow, l'exécution s'appelle `reentrainement-planifie-<date>` et la version porte le tag `trigger=scheduled`.
+
+```bash
+make retrain-now      # lance le réentraînement tout de suite, sans attendre dimanche
+make retrain-status   # CronJob et derniers Jobs d'entraînement
+```
+
+Le planning se règle dans `retraining.schedule` (fichier de valeurs du chart).
+
 ---
 
 ## 6. Phase E : CI/CD, canary, rollback

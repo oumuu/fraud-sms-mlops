@@ -222,7 +222,7 @@ selfheal-demo: ## Supprime le Deployment de production à la main : Argo CD le r
 	@echo "Supprimé. Argo CD (selfHeal) le recrée :"; sleep 20; kubectl -n production get deploy
 
 ##@ Phase E — CI/CD, rolling update, canary
-.PHONY: gitops-staging prod-init canary-start canary-start-faulty canary-50 canary-promote canary-abort canary-analysis rollback-git loadtest loadtest-k8s hpa-watch trace
+.PHONY: gitops-staging prod-init canary-start canary-start-faulty canary-50 canary-promote canary-abort canary-analysis rollback-git loadtest loadtest-k8s hpa-watch trace retrain-now retrain-status
 gitops-staging: ## (sans CI) Déploie APP_TAG en staging via Git
 	@GITOPS_MODE=push ./scripts/gitops-change.sh "chore(staging): déploie $(APP_TAG)" $(STAGING_VALUES) \
 	  staging.api.tag=$(APP_TAG) staging.trainer.tag=$(APP_TAG)
@@ -269,6 +269,12 @@ loadtest-k8s: ## Charge dans le cluster (Job busybox) pour déclencher le HPA
 
 hpa-watch: ## Observe le HPA de production
 	kubectl -n production get hpa,deploy -w
+
+retrain-now: ## Lance tout de suite le réentraînement planifié de staging (sans attendre dimanche)
+	kubectl -n staging create job --from=cronjob/fraud-sms-retrain retrain-manuel-$$(date +%s)
+
+retrain-status: ## CronJob de réentraînement et derniers Jobs d'entraînement
+	kubectl -n staging get cronjob,jobs -l app.kubernetes.io/component=model-job
 
 trace: ## Traçabilité de la production : commit -> image -> run MLflow -> données
 	@./scripts/trace.sh

@@ -17,8 +17,8 @@ grafana:
     ingressClassName: nginx
     hosts: [grafana.127.0.0.1.nip.io]
   resources:
-    requests: { cpu: 50m, memory: 128Mi }
-    limits: { cpu: "1", memory: 384Mi }
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { cpu: "1", memory: 768Mi }
   livenessProbe:
     httpGet: { path: /api/health, port: 3000 }
     initialDelaySeconds: 300

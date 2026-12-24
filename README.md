@@ -62,7 +62,7 @@ Chaque membre committe **son** domaine, avec des messages `type(domaine): …`. 
 |---|---|---|
 | ML & MLflow | Oumou N'Diaye | `src/trainer/`, `src/mlflow/`, `data/`, `notebooks/` |
 | API & images | Adam Bouno Kampo | `src/api/`, `docker/`, `tests/`, `compose.yaml`, `security/trivy/` |
-| Orchestration & sécurité | Asseyni Sogoba | `swarm/`, `k8s/`, `helm/`, `security/rbac/` |
+| Orchestration & sécurité | Asseny Sogoba | `swarm/`, `k8s/`, `helm/`, `security/rbac/` |
 | CI/CD, GitOps & observabilité | Ibrahima Farota | `.github/`, `k8s/argocd/`, `scripts/gitops*`, `scripts/canary_analysis.py`, `monitoring/` |
 
 ---

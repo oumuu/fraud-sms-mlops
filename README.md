@@ -25,7 +25,7 @@ flowchart LR
 | | |
 |---|---|
 | Modèles comparés | TF-IDF + Naive Bayes, TF-IDF (mots + caractères) + Régression logistique, TF-IDF + SVM linéaire calibré |
-| Données | UCI *SMS Spam Collection* (5 574 SMS, anglais) + `data/sms_fr.csv` (162 SMS en français, contexte Mali) |
+| Données | UCI *SMS Spam Collection* (5 574 SMS, anglais) + `data/sms_fr.csv` (400 SMS en français, contexte Mali) |
 | Résultat mesuré | F1 spam 0,971 (Naive Bayes, précision 0,993, rappel 0,950). Le modèle est retenu et enregistré `fraud-sms` |
 | Identité d'un modèle | alias MLflow `git_<sha7>`. Le tag d'image `1.0.0-<sha7>` porte le même commit |
 | API | `POST /predict`, `POST /predict/batch`, `GET /health`, `GET /ready`, `GET /model-info`, `GET /metrics`, interface web `/` |
